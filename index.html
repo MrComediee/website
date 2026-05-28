@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Web Chat</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Supabase JS Client Module -->
+  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background-color: #374248; border-radius: 3px; }
+    body { background-color: #0b141a; }
+  </style>
+</head>
+<body class="flex h-screen w-screen text-[#e9edef] overflow-hidden font-sans select-none antialiased bg-[#111b21]">
+
+  <!-- SETUP OVERLAY (Asks for your chat name first) -->
+  <div id="login-overlay" class="fixed inset-0 bg-[#0b141a] z-50 flex flex-col items-center justify-center p-4">
+    <div class="bg-[#222e35] p-6 rounded-lg max-w-sm w-full text-center shadow-xl border border-[#2a3942]">
+      <h2 class="text-xl font-medium mb-4 text-[#e9edef]">Enter Your Chat Name</h2>
+      <input id="username-input" type="text" placeholder="Your Name..." class="w-full bg-[#2a3942] border-none outline-none py-2.5 px-4 rounded-lg text-white mb-4 placeholder-[#8696a0]" maxLength="25" />
+      <button id="join-btn" class="w-full bg-[#00a884] hover:bg-[#008f72] text-[#111b21] font-bold py-2.5 rounded-lg transition">
+        Start Chatting Live
+      </button>
+    </div>
+  </div>
+
+  <!-- MAIN CHAT INTERFACE -->
+  <div class="flex flex-col flex-1 h-full bg-[#0b141a] relative">
+    <div class="absolute inset-0 opacity-[0.04] pointer-events-none" style="background-image: url('https://user-images.githubusercontent.com/15075759/28719144-86dc0f70-73b1-11e7-911d-60d70fcded21.png');"></div>
+
+    <!-- Live Chat Header -->
+    <div class="h-[60px] bg-[#202c33] px-4 flex items-center justify-between z-10 shadow-md flex-shrink-0">
+      <div class="flex items-center space-x-3.5">
+        <div class="w-10 h-10 rounded-full bg-[#00a884] flex items-center justify-center text-[#111b21] font-bold text-lg" id="header-avatar">?</div>
+        <div>
+          <h2 class="text-[16px] font-medium text-[#e9edef] leading-tight">Global Live Room</h2>
+          <span class="text-xs text-[#00e676] flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-[#00e676] inline-block animate-pulse"></span> Connected
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Message Container -->
+    <div id="message-container" class="flex-1 overflow-y-auto p-6 space-y-3 z-10 flex flex-col">
+      <!-- Live messages render here -->
+    </div>
+
+    <!-- Input Bar -->
+    <form id="message-form" class="h-[62px] bg-[#202c33] px-4 flex items-center space-x-4 z-10 flex-shrink-0">
+      <input id="message-input" type="text" placeholder="Type a message" autocomplete="off" class="flex-1 bg-[#2a3942] border-none outline-none text-sm py-2.5 px-4 rounded-lg placeholder-[#8696a0] text-white" />
+      <button type="submit" class="text-[#aebac1] hover:text-white transition">
+        <i data-lucide="send" class="w-6 h-6"></i>
+      </button>
+    </form>
+  </div>
+
+  <script>
+    // 1. DATABASE CONNECTION CONFIGURATION
+    // Replace these credentials with your personal project credentials from supabase.com
+    const SUPABASE_URL = "https://awqmbxumnifhxtlwvdyn.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_q2jIOH0IQqlYEWEVy4-VVw_16UwsVur";
+    
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let myUsername = "";
+    const msgContainerEl = document.getElementById('message-container');
+
+    // 2. ENTRY LOGIC
+    document.getElementById('join-btn').addEventListener('click', () => {
+      const name = document.getElementById('username-input').value.trim();
+      if (!name) return;
+      myUsername = name;
+      document.getElementById('header-avatar').innerText = myUsername.charAt(0).toUpperCase();
+      document.getElementById('login-overlay').classList.add('hidden');
+      
+      // Load existing history and open live pipeline channel
+      loadMessageHistory();
+      listenToLiveMessages();
+    });
+
+    // 3. FETCH EXISTING CONVERSATIONS FROM POSTGRES
+    async function loadMessageHistory() {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .limit(100);
+
+      if (error) console.error("Error history load:", error);
+      if (data) {
+        data.forEach(appendMessageBubble);
+        scrollToBottom();
+      }
+    }
+
+    // 4. OPEN WEBSOCKET STREAMING LISTENER
+    function listenToLiveMessages() {
+      supabase
+        .channel('public-room')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
+          appendMessageBubble(payload.new);
+          scrollToBottom();
+        })
+        .subscribe();
+    }
+
+    // 5. RENDER DOM MESSAGE BUBBLES
+    function appendMessageBubble(msg) {
+      const isMe = msg.sender === myUsername;
+      const msgBubble = document.createElement('div');
+      msgBubble.className = `flex w-full ${isMe ? 'justify-end' : 'justify-start'}`;
+      
+      const timeString = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      msgBubble.innerHTML = `
+        <div class="max-w-[65%] rounded-lg px-3 py-1.5 text-[14.5px] shadow-sm relative flex flex-col ${isMe ? 'bg-[#005c4b]' : 'bg-[#202c33]'}" style="min-width: 120px">
+          ${!isMe ? `<span class="text-xs font-bold text-[#53bdeb] mb-0.5">${msg.sender}</span>` : ''}
+          <p class="pr-12 break-words leading-relaxed">${msg.text}</p>
+          <div class="flex items-center space-x-1 self-end absolute bottom-1 right-2">
+            <span class="text-[9px] text-[#8696a0]">${timeString}</span>
+          </div>
+        </div>
+      `;
+      msgContainerEl.appendChild(msgBubble);
+    }
+
+    // 6. SEND MESSAGE HANDLER
+    document.getElementById('message-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('message-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = '';
+
+      // Direct write to cloud database
+      await supabase.from('messages').insert([{ sender: myUsername, text: text }]);
+    });
+
+    function scrollToBottom() {
+      msgContainerEl.scrollTop = msgContainerEl.scrollHeight;
+    }
+
+    lucide.createIcons();
+  </script>
+</body>
+</html>
